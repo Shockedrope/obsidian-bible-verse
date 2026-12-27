@@ -18,6 +18,7 @@ interface ESVBibleSettings {
   includeHeadings: boolean;
   includeShortCopyright: boolean;
   indentPoetry: boolean;
+  singleLine: boolean;
   searchResultCount: number;
 }
 
@@ -28,6 +29,7 @@ const DEFAULT_SETTINGS: ESVBibleSettings = {
   includeHeadings: true,
   includeShortCopyright: true,
   indentPoetry: true,
+  singleLine: true,
   searchResultCount: 5,
 };
 
@@ -89,13 +91,15 @@ export default class ESVBiblePlugin extends Plugin {
       return null;
     }
 
+    // Single-line mode asks the API for the bare verse text only
+    const plain = this.settings.singleLine;
     const params = new URLSearchParams({
       q: reference,
-      "include-passage-references": "true",
-      "include-verse-numbers": this.settings.includeVerseNumbers.toString(),
-      "include-footnotes": this.settings.includeFootnotes.toString(),
-      "include-headings": this.settings.includeHeadings.toString(),
-      "include-short-copyright": this.settings.includeShortCopyright.toString(),
+      "include-passage-references": (!plain).toString(),
+      "include-verse-numbers": (!plain && this.settings.includeVerseNumbers).toString(),
+      "include-footnotes": (!plain && this.settings.includeFootnotes).toString(),
+      "include-headings": (!plain && this.settings.includeHeadings).toString(),
+      "include-short-copyright": (!plain && this.settings.includeShortCopyright).toString(),
       "indent-poetry": this.settings.indentPoetry.toString(),
       "include-selahs": "true",
       "indent-declares": "true",
@@ -119,6 +123,14 @@ export default class ESVBiblePlugin extends Plugin {
       const data = response.json;
 
       if (data.passages && data.passages.length > 0) {
+        if (this.settings.singleLine) {
+          return data.passages
+            .map((text: string, i: number) => {
+              const ref = data.passage_meta?.[i]?.canonical ?? data.canonical;
+              return `${ref} ${text.replace(/\s+/g, " ").trim()}`;
+            })
+            .join("\n");
+        }
         return data.passages.join("\n\n");
       } else {
         new Notice("No passage found for that reference");
@@ -141,8 +153,10 @@ export default class ESVBiblePlugin extends Plugin {
   }
 
   insertText(editor: Editor, verse: string) {
-    const cursor = editor.getCursor();
-    editor.replaceRange(`\n${verse}\n`, cursor);
+    // Replaces a selected reference; otherwise inserts at the cursor
+    editor.replaceSelection(
+      this.settings.singleLine ? verse : `\n${verse.trim()}\n`
+    );
     new Notice("Verse inserted!");
   }
 }
@@ -252,6 +266,20 @@ class ESVBibleSettingTab extends PluginSettingTab {
       );
 
     containerEl.createEl("h3", { text: "Formatting Options" });
+
+    new Setting(containerEl)
+      .setName("Single line")
+      .setDesc(
+        "Insert as reference + verse on one line (ignores the options below)"
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.singleLine)
+          .onChange(async (value) => {
+            this.plugin.settings.singleLine = value;
+            await this.plugin.saveSettings();
+          })
+      );
 
     new Setting(containerEl)
       .setName("Include verse numbers")
